@@ -72,6 +72,24 @@ describe("MaxMediaResolver", () => {
     expect(media.mimeType).toBe("image/jpeg");
   });
 
+  it("uses a signed voice URL without requesting a document", async () => {
+    const { subject, request, get } = resolver({ contentType: "audio/ogg" });
+    const sourceUrl = "https://au.oneme.ru/clip/1";
+    expect((await subject.resolve({ kind: "voice", sourceUrl })).mimeType).toBe("audio/ogg");
+    expect(get).toHaveBeenCalledWith(sourceUrl, expect.anything());
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("resolves an audio ID and token against the owning message", async () => {
+    const url = "https://au.oneme.ru/clip/2";
+    const { subject, request, get } = resolver({ reply: { audioUrl: url }, contentType: "audio/mp4" });
+    await subject.resolve({ kind: "voice", audioId: "9007199254740993", token: "voice-token",
+      chatId: "1", messageId: "2" });
+    expect(request).toHaveBeenCalledWith(301, { chatId: 1, messageId: 2,
+      audioId: 9007199254740993n, token: "voice-token" }, expect.any(Number));
+    expect(get).toHaveBeenCalledWith(url, expect.anything());
+  });
+
   it("asks opcode 83 for a video and takes the best rendition", async () => {
     const { subject, request, get } = resolver({
       reply: {

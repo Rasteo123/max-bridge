@@ -39,6 +39,8 @@ type MessengerShellProps = Readonly<{
   messages: readonly MessengerMessage[];
   initialChatId?: string;
   initialPane?: MessengerPane;
+  readOnOpen?: boolean;
+  onViewed?(chatId: string, message: Pick<MessengerMessage, "id" | "sentAt">): Promise<void>;
   onSelectChat(chatId: string): void;
   onSearchChats?(
     query: string,
@@ -76,6 +78,8 @@ export function MessengerShell({
   initialChatId,
   initialPane,
   onSelectChat,
+  onViewed,
+  readOnOpen = false,
   onSearchChats,
   onSend,
   onAttach,
@@ -258,7 +262,10 @@ export function MessengerShell({
             historyLoading={historyLoading}
             {...(onLoadOlder === undefined ? {} : { onLoadOlder })}
             wide={wide}
-            active={active}
+            readOnOpen={readOnOpen}
+            nativeBack={telegram?.BackButton !== undefined}
+            active={active && (wide || pane === "conversation") && overlayDepth === 0}
+            {...(onViewed === undefined ? {} : { onViewed })}
             onOpenChats={openChats}
             onSend={onSend}
             {...(onAttach === undefined ? {} : { onAttach })}

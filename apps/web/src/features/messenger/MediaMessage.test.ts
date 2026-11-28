@@ -86,6 +86,48 @@ describe("message media URLs", () => {
     expect(document.querySelector("video")).not.toHaveAttribute("controls");
   });
 
+  it("keeps the photo frame through delayed decoding and a failed retry", async () => {
+    render(createElement(MediaMessage, {
+      kind: "image", media: { handle: "frame", mimeType: "image/jpeg", size: 0,
+        width: 1200, height: 800, sourceUrl: "https://i.oneme.ru/frame.jpg" }
+    }));
+    const img = await screen.findByRole("img");
+    const frame = img.closest(".media-frame");
+    expect(frame).toHaveAttribute("aria-busy", "true");
+    expect(frame).toHaveStyle("--media-ratio: 1.5");
+    fireEvent.load(img);
+    expect(frame).toHaveAttribute("aria-busy", "false");
+    fireEvent.error(img);
+    fireEvent.click(screen.getByRole("button", { name: /Повторить/u }));
+    expect((await screen.findByRole("img")).closest(".media-frame")).toBe(frame);
+  });
+
+  it("loads voice only on tap and supports pause and seeking", async () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    render(createElement(MediaMessage, { kind: "voice", media: {
+      handle: "voice", sourceUrl: "https://i.oneme.ru/voice.ogg",
+      mimeType: "audio/ogg", size: 0, durationMs: 95000
+    } }));
+    const audio = document.querySelector("audio");
+    if (audio === null) throw new Error("Missing audio player");
+    expect(audio).not.toHaveAttribute("src");
+    expect(screen.getByText("1:35")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Прослушать голосовое сообщение" }));
+    await waitFor(() => { expect(play).toHaveBeenCalledOnce(); });
+    expect(audio).toHaveAttribute("src", "/api/media/voice");
+    fireEvent.loadedMetadata(audio);
+    fireEvent.playing(audio);
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "20" } });
+    expect(audio.currentTime).toBe(20);
+    fireEvent.click(screen.getByRole("button", { name: "Приостановить голосовое сообщение" }));
+    expect(pause).toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   it("validates MIME and size when resolving a handle thumbnail", async () => {
     const createObjectURL = vi.fn(() => "blob:thumbnail");
     const revokeObjectURL = vi.fn();

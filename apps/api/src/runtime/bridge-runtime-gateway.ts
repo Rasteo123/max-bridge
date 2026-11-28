@@ -637,7 +637,7 @@ export class BridgeRuntimeGateway implements
       return null;
     }
     return {
-      stream: createReadStream(path),
+      openStream: (range) => createReadStream(path, range),
       mimeType,
       fileName,
       size,

@@ -82,7 +82,7 @@ export class RuntimeMediaStore {
   async putStream(
     owner: string,
     originalName: string,
-    _declaredMimeType: string,
+    declaredMimeType: string,
     source: Readable
   ): Promise<RuntimeMediaFile> {
     this.assertOwner(owner);
@@ -130,7 +130,7 @@ export class RuntimeMediaStore {
       }
       await file.close();
       file = undefined;
-      const mimeType = sniffMimeType(header.subarray(0, headerLength));
+      const mimeType = sniffMimeType(header.subarray(0, headerLength), declaredMimeType);
       if (size > categoryLimit(mimeType, this.maxFileBytes)) {
         throw new RuntimeMediaError("media_too_large");
       }
@@ -300,7 +300,7 @@ async function writeAll(file: FileHandle, chunk: Buffer): Promise<void> {
   }
 }
 
-function sniffMimeType(header: Uint8Array): string {
+function sniffMimeType(header: Uint8Array, declaredMimeType: string): string {
   if (matches(header, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
     return "image/png";
   }
@@ -316,11 +316,13 @@ function sniffMimeType(header: Uint8Array): string {
   if (ascii(header, 0, 4) === "OggS") {
     return "audio/ogg";
   }
+  if (ascii(header, 0, 4) === "RIFF" && ascii(header, 8, 4) === "WAVE") return "audio/wav";
+  if (ascii(header, 0, 3) === "ID3") return "audio/mpeg";
   if (ascii(header, 4, 4) === "ftyp") {
-    return "video/mp4";
+    return ascii(header, 8, 4) === "M4A " || declaredMimeType === "audio/mp4" ? "audio/mp4" : "video/mp4";
   }
   if (matches(header, [0x1a, 0x45, 0xdf, 0xa3])) {
-    return "video/webm";
+    return declaredMimeType === "audio/webm" ? "audio/webm" : "video/webm";
   }
   if (matches(header, [0x50, 0x4b, 0x03, 0x04])) {
     return "application/zip";

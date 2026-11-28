@@ -65,6 +65,7 @@ export function ConnectedMessenger({
   const telegram = useMemo(() => currentTelegramWebApp(), []);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [readOnOpen, setReadOnOpen] = useState<string>();
   const [historyLoading, setHistoryLoading] = useState(false);
   const loadingOlder = useRef(false);
   const exhausted = useRef(new Set<string>());
@@ -202,9 +203,16 @@ export function ConnectedMessenger({
     setAttachmentState({ state: "idle" });
   }, [snapshot.selectedChatId]);
 
+  const markViewed = useCallback((
+    chatId: string, message: Pick<MessengerMessage, "id" | "sentAt">
+  ) => store.markViewed(chatId, message, (id, last) => client.markChatRead(id, last)).then(() => {
+    setReadOnOpen((current) => current === chatId ? undefined : current);
+  }), [store, client]);
+
   async function selectChat(chatId: string): Promise<boolean> {
     const requestId = ++historyRequest.current;
     store.selectChat(chatId);
+    setReadOnOpen(chatId);
     const cached = historyCache.current.get(chatId);
     if (cached !== undefined) {
       store.mergeHistory(cached);
@@ -219,14 +227,6 @@ export function ConnectedMessenger({
         store.getSnapshot().selectedChatId === chatId
       ) {
         store.mergeHistory(messages);
-      }
-      // Reading here has to reach MAX too, or the chat stays bold in every
-      // other client the account is signed in to.
-      const newest = messages.at(-1);
-      if (newest !== undefined) {
-        void client.markChatRead(chatId, newest.id).catch(() => {
-          // A missed marker only leaves the chat bold elsewhere.
-        });
       }
       return true;
     } catch {
@@ -504,7 +504,11 @@ export function ConnectedMessenger({
     chatId: string,
     action: MessengerChatAction
   ) {
-    await client.chatAction(chatId, action);
+    if (action === "mark_unread") {
+      await store.markUnread(chatId, () => client.chatAction(chatId, action));
+    } else {
+      await client.chatAction(chatId, action);
+    }
     const { chats } = await client.listChats();
     store.replaceChats(chats);
 
@@ -659,6 +663,8 @@ export function ConnectedMessenger({
           ? {}
           : { initialChatId: snapshot.selectedChatId })}
         initialPane="list"
+        onViewed={markViewed}
+        readOnOpen={readOnOpen !== undefined && readOnOpen === snapshot.selectedChatId}
         historyLoading={historyLoading}
         onLoadOlder={() => {
           const chatId = snapshot.selectedChatId;

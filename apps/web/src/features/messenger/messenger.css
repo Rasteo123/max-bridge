@@ -672,8 +672,6 @@
 }
 
 .conversation__header {
-  /* The left column used to reserve room for a back button the Mini App does
-     not draw — Telegram supplies its own — which left the name adrift. */
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   background: color-mix(in srgb, var(--surface) 94%, transparent);
@@ -737,6 +735,30 @@
   flex: 0 0 auto;
   grid-column: 2;
   justify-self: end;
+}
+
+.conversation__header:has(.conversation__back) {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 4px;
+}
+
+.conversation__header:has(.conversation__back) .conversation__contact { grid-column: 2; }
+.conversation__header:has(.conversation__back) .conversation__actions { grid-column: 3; }
+
+.conversation__history { position: relative; display: grid; min-height: 0; }
+.conversation__latest {
+  position: absolute;
+  right: 16px;
+  bottom: 12px;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 12%);
+  color: var(--accent);
+  font-size: 1.35rem;
+  cursor: pointer;
 }
 
 .conversation__messages {
@@ -1058,33 +1080,66 @@
   color: var(--accent);
 }
 
-.message-media {
-  display: block;
-  max-width: min(58vw, 420px);
-  max-height: 50vh;
+.media-frame {
+  position: relative;
+  width: min(58vw, 420px, calc(50vh * var(--media-ratio)));
+  max-width: 100%;
+  aspect-ratio: var(--media-ratio);
+  overflow: hidden;
+  isolation: isolate;
   border-radius: 11px;
+  background: color-mix(in srgb, var(--muted) 14%, var(--surface));
 }
 
-.message-media-button {
-  position: relative;
-  display: block;
-  max-width: 100%;
+.media-frame__placeholder {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(120deg, transparent 20%, color-mix(in srgb, var(--surface) 55%, transparent), transparent 80%);
+}
+
+.media-frame .message-media,
+.message-media-button,
+.media-retry {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.message-media {
+  object-fit: contain;
+  opacity: 0;
+}
+
+.media-frame[data-ready="true"] .message-media { opacity: 1; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .message-media { transition: opacity 160ms ease-out; }
+}
+
+.message-media-button,
+.media-retry {
   padding: 0;
-  overflow: hidden;
   border: 0;
-  border-radius: 11px;
   background: transparent;
   color: inherit;
-  cursor: zoom-in;
-}
-
-.message-media-button:focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--accent) 72%, transparent);
-  outline-offset: 2px;
-}
-
-.message-media-button--video {
   cursor: pointer;
+}
+
+.media-retry {
+  display: grid;
+  align-content: center;
+  gap: 4px;
+  font: inherit;
+  font-size: 0.85rem;
+}
+
+.media-retry strong { color: var(--accent); }
+
+.media-frame button:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
 }
 
 .message-media-button__play {
@@ -1103,12 +1158,32 @@
   pointer-events: none;
 }
 
-.message-audio {
-  display: block;
+.voice-message {
+  display: flex;
+  width: min(58vw, 280px);
   max-width: 100%;
+  align-items: center;
+  gap: 8px;
 }
 
-.media-loading,
+.voice-message__play {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 1.05rem;
+  cursor: pointer;
+}
+
+.voice-message__track { flex: 1; min-width: 0; }
+.voice-message__label { display: block; font-size: 0.78rem; line-height: 1.2; }
+.voice-message input { display: block; width: 100%; height: 24px; margin: 0; accent-color: var(--accent); }
+.voice-message time { font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+
 .media-unavailable {
   display: block;
   min-width: 120px;

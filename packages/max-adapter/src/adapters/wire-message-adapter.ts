@@ -40,6 +40,7 @@ const SUPPORTED_MEDIA_TYPES = new Set([
   "PHOTO",
   "VIDEO",
   "AUDIO",
+  "VOICE",
   "FILE",
   "STICKER",
   "SHARE"

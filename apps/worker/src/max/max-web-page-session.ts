@@ -116,6 +116,14 @@ class AttachmentUiStageError extends Error {
   }
 }
 
+type OpenMediaFile = Readonly<{
+  path: string;
+  mimeType: string;
+  fileName: string;
+  size: number;
+  expiresAt: number;
+}>;
+
 export class MaxWebPageSession {
   private bindings: MaxClientBindings | undefined;
   private adapter: MaxSession | undefined;
@@ -125,6 +133,7 @@ export class MaxWebPageSession {
   private captchaPointerDown = false;
   private stopped = false;
   private media: RuntimeMediaStore | undefined;
+  private lastVoice?: Readonly<{ handle: string; file: OpenMediaFile }>;
 
   constructor(private readonly options: Readonly<{
     page: Page;
@@ -322,13 +331,7 @@ export class MaxWebPageSession {
    * address that asked, so the bytes are pulled here and handed on rather
    * than the link being passed to the reader.
    */
-  async openMedia(handle: string): Promise<Readonly<{
-    path: string;
-    mimeType: string;
-    fileName: string;
-    size: number;
-    expiresAt: number;
-  }> | null> {
+  async openMedia(handle: string): Promise<OpenMediaFile | null> {
     const adapter = await this.ensureAdapter();
     const descriptor = adapter.resolveMedia(handle);
     if (descriptor === undefined) {
@@ -339,6 +342,10 @@ export class MaxWebPageSession {
       })}\n`);
       return null;
     }
+    // A native player can request multiple byte ranges from the same clip.
+    // Reuse the session-owned temporary file until its original expiry.
+    if (descriptor.kind === "voice" && this.lastVoice?.handle === handle
+      && this.lastVoice.file.expiresAt > Date.now()) return this.lastVoice.file;
     const resolver = new MaxMediaResolver({
       wire: this.wire,
       request: this.options.context.request
@@ -365,15 +372,20 @@ export class MaxWebPageSession {
         media.mimeType,
         Readable.from([media.body])
       );
-      return {
+      let mimeType = stored.mimeType === "application/octet-stream" ? media.mimeType : stored.mimeType;
+      if (descriptor.kind === "voice") {
+        if (mimeType === "video/mp4") mimeType = "audio/mp4";
+        if (mimeType === "video/webm") mimeType = "audio/webm";
+      }
+      const file = {
         path: stored.path,
-        mimeType: stored.mimeType === "application/octet-stream"
-          ? media.mimeType
-          : stored.mimeType,
+        mimeType,
         fileName: stored.fileName,
         size: stored.size,
         expiresAt: stored.expiresAt
       };
+      if (descriptor.kind === "voice") this.lastVoice = { handle, file };
+      return file;
     } finally {
       media.body.fill(0);
     }
@@ -1133,15 +1145,17 @@ export class MaxWebPageSession {
     } catch {
       return false;
     }
-    const payload = await this.wire
-      .request(50, {
+    try {
+      const payload = await this.wire.request(50, {
         type: "READ_MESSAGE",
         chatId: wireChatId(chatId),
         messageId: message,
         mark: Date.now()
-      }, MAX_ACTION_WAIT_MS)
-      .catch(() => undefined);
-    return payload !== undefined;
+      }, MAX_ACTION_WAIT_MS);
+      return payload !== false && !asRecord(payload)?.["error"];
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -2536,6 +2550,8 @@ export class MaxWebPageSession {
           ["photoId", "opaque", 512],
           ["videoId", "opaque", 512],
           ["fileId", "opaque", 512],
+          ["audioId", "opaque", 512],
+          ["audioUrl", "text", 4_096],
           ["id", "opaque", 512],
           ["name", "text", 255],
           ["fileName", "text", 255],
@@ -2545,7 +2561,7 @@ export class MaxWebPageSession {
           ["contentType", "text", 255],
           ["width", "number", 65_535],
           ["height", "number", 65_535],
-          ["duration", "number", 86_400],
+          ["duration", "number", 86_400_000],
           ["durationMs", "number", 86_400_000],
           ["size", "number", 1_073_741_824],
           ["fileSize", "number", 1_073_741_824]

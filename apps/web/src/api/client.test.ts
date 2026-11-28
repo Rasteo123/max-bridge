@@ -3,6 +3,15 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiClient } from "./client.js";
 
 describe("ApiClient messenger actions", () => {
+  it("requires a positive MAX read acknowledgement even on HTTP 200", async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ read: false }))
+      .mockResolvedValueOnce(Response.json({ read: true }));
+    const client = new ApiClient(fetcher);
+    await expect(client.markChatRead("chat", "latest")).rejects.toThrow("read_not_confirmed");
+    await expect(client.markChatRead("chat", "latest")).resolves.toBeUndefined();
+  });
+
   it("sends a reply through the text message route", async () => {
     const { client, fetcher } = apiClient();
 

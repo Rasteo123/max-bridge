@@ -140,7 +140,7 @@ export type MessengerEvent =
   }>)
   | (EventBase & Readonly<{
     type: "message.upsert";
-    message: MessengerMessage;
+    message: Omit<MessengerMessage, "text"> & { readonly text?: string };
   }>)
   | (EventBase & Readonly<{
     type: "message.deleted";

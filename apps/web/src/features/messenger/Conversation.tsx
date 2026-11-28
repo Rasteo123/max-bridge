@@ -36,7 +36,10 @@ type ConversationProps = Readonly<{
   chat?: MessengerChat;
   messages: readonly MessengerMessage[];
   wide: boolean;
+  nativeBack?: boolean;
   active?: boolean;
+  readOnOpen?: boolean;
+  onViewed?(chatId: string, message: Pick<MessengerMessage, "id" | "sentAt">): Promise<void>;
   onOpenChats(): void;
   onSend(text: string, replyToId?: string): void;
   onAttach?(file: File, kind: "media" | "file"): void;
@@ -78,6 +81,11 @@ export function Conversation({
   chat,
   messages,
   active = true,
+  wide,
+  nativeBack,
+  onOpenChats,
+  onViewed,
+  readOnOpen = false,
   onSend,
   onAttach,
   attachmentState,
@@ -157,6 +165,13 @@ export function Conversation({
 
   const listRef = useRef<HTMLDivElement>(null);
   const pinnedToBottom = useRef(true);
+  const [atBottom, setAtBottom] = useState(true);
+  const [pageVisible, setPageVisible] = useState(!document.hidden);
+  useEffect(() => {
+    const visibility = () => { setPageVisible(!document.hidden); };
+    document.addEventListener("visibilitychange", visibility);
+    return () => { document.removeEventListener("visibilitychange", visibility); };
+  }, []);
   const lastChatId = useRef(chat?.id);
   const lastOldestId = useRef<string | undefined>(undefined);
   const lastScrollHeight = useRef(0);
@@ -166,6 +181,7 @@ export function Conversation({
     if (list !== null) {
       const distance = list.scrollHeight - list.scrollTop - list.clientHeight;
       pinnedToBottom.current = distance <= BOTTOM_PROXIMITY_PX;
+      setAtBottom(distance <= 2);
       if (list.scrollTop <= TOP_PROXIMITY_PX) {
         onLoadOlder?.();
       }
@@ -195,12 +211,39 @@ export function Conversation({
       && list.scrollHeight > lastScrollHeight.current;
     if (switchedChat || pinnedToBottom.current) {
       list.scrollTop = list.scrollHeight;
+      setAtBottom(true);
     } else if (grewAtTop) {
       list.scrollTop += list.scrollHeight - lastScrollHeight.current;
     }
     lastOldestId.current = oldestId;
     lastScrollHeight.current = list.scrollHeight;
   }, [chat?.id, messages, rows]);
+
+  const chatId = chat?.id;
+  const latest = messages.at(-1);
+  const messageId = latest?.id;
+  const sentAt = latest?.sentAt;
+  const canMark = active && pageVisible && atBottom && !searchOpen && !profileOpen && !openMedia
+    && !historyLoading && latest?.status !== "pending" && latest?.status !== "failed"
+    && (latest?.chatId === undefined || latest.chatId === chatId);
+  const needsReceipt = readOnOpen || (chat?.unreadCount ?? 0) > 0;
+  useEffect(() => {
+    if (!canMark || !needsReceipt || !chatId || !messageId || !sentAt || !onViewed) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let delay = 1000;
+    const sync = () => {
+      if (cancelled || document.hidden) return;
+      void onViewed(chatId, { id: messageId, sentAt }).catch(() => {
+        if (!cancelled) {
+          timer = setTimeout(sync, delay);
+          delay = Math.min(delay * 2, 30_000);
+        }
+      });
+    };
+    sync();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [canMark, needsReceipt, readOnOpen, chatId, messageId, sentAt, onViewed]);
 
   return (
     <>
@@ -210,6 +253,12 @@ export function Conversation({
       aria-label={chat === undefined ? "Переписка" : `Переписка с ${chat.title}`}
     >
       <header className="conversation__header">
+        {!wide && !nativeBack && <button className="icon-button conversation__back" type="button" data-no-swipe
+          aria-label="К списку чатов" onClick={onOpenChats}>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path d="m14 5-7 7 7 7" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>}
         <button
           className="conversation__contact"
           type="button"
@@ -267,18 +316,13 @@ export function Conversation({
               setSearchOpen(true);
             }}
           >
-            <span aria-hidden="true">⌕</span>
-          </button>
-          <button
-            className="icon-button"
-            type="button"
-            aria-label="Действия чата"
-            data-no-swipe
-          >
-            <span aria-hidden="true">•••</span>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 5 5" strokeLinecap="round" />
+            </svg>
           </button>
         </div>
       </header>
+      <div className="conversation__history">
       <div
         className="conversation__messages"
         ref={listRef}
@@ -396,6 +440,15 @@ export function Conversation({
             ))}
           </>
         )}
+      </div>
+      {!atBottom && !searchOpen && (
+        <button className="conversation__latest" type="button" data-no-swipe aria-label="К последним сообщениям"
+          onClick={() => {
+            const list = listRef.current;
+            if (list) list.scrollTo({ top: list.scrollHeight,
+              behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+          }}>↓</button>
+      )}
       </div>
       <Composer
         disabled={chat === undefined}

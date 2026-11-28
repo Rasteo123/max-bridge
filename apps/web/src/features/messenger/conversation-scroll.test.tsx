@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import "../../test-setup.js";
@@ -69,6 +69,26 @@ describe("Conversation scrolling", () => {
     );
 
     expect(messageList().scrollTop).toBe(SCROLL_HEIGHT);
+  });
+
+  it("only acknowledges the newest visible message and retries after a network failure", async () => {
+    const read = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+    const latest = message("2", "2026-08-07T09:00:00.000Z");
+    const props = { chat: { ...chat("chat-1"), unreadCount: 1 }, messages: [latest],
+      onViewed: read, wide: false, onOpenChats: vi.fn(), onSend: vi.fn() };
+    const { rerender } = render(<Conversation {...props} active={false} />);
+    expect(read).not.toHaveBeenCalled();
+    rerender(<Conversation {...props} active />);
+    await waitFor(() => { expect(read).toHaveBeenCalledTimes(2); }, { timeout: 2500 });
+    expect(read).toHaveBeenLastCalledWith("chat-1", { id: latest.id, sentAt: latest.sentAt });
+    const list = messageList();
+    list.scrollTop = 0;
+    fireEvent.scroll(list);
+    rerender(<Conversation {...props} active messages={[latest, message("3", "2026-08-07T10:00:00.000Z")]} />);
+    expect(read).toHaveBeenCalledTimes(2);
+    list.scrollTop = SCROLL_HEIGHT - CLIENT_HEIGHT;
+    fireEvent.scroll(list);
+    expect(read).toHaveBeenLastCalledWith("chat-1", { id: "3", sentAt: "2026-08-07T10:00:00.000Z" });
   });
 
   it("follows new messages while the reader sits at the bottom", () => {
