@@ -72,6 +72,8 @@ describe("Conversation scrolling", () => {
   });
 
   it("only acknowledges the newest visible message and retries after a network failure", async () => {
+    // The one unread message is at the end of this simulated viewport.
+    vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockReturnValue(SCROLL_HEIGHT - CLIENT_HEIGHT);
     const read = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
     const latest = message("2", "2026-08-07T09:00:00.000Z");
     const props = { chat: { ...chat("chat-1"), unreadCount: 1 }, messages: [latest],
@@ -89,6 +91,16 @@ describe("Conversation scrolling", () => {
     list.scrollTop = SCROLL_HEIGHT - CLIENT_HEIGHT;
     fireEvent.scroll(list);
     expect(read).toHaveBeenLastCalledWith("chat-1", { id: "3", sentAt: "2026-08-07T10:00:00.000Z" });
+  });
+
+  it("shows where the available unread history starts when the backlog exceeds the window", () => {
+    const page = vi.fn<() => Promise<boolean>>();
+    render(<Conversation chat={{ ...chat("chat-1"), unreadCount: 2_000 }}
+      messages={[message("one", "2026-08-07T09:00:00.000Z")]} wide={false}
+      onOpenChats={vi.fn()} onSend={vi.fn()} onLoadOlder={page} />);
+    expect(screen.getByRole("separator", { name: "Непрочитанные в загруженной истории" }))
+      .toBeVisible();
+    expect(page).not.toHaveBeenCalled();
   });
 
   it("follows new messages while the reader sits at the bottom", () => {

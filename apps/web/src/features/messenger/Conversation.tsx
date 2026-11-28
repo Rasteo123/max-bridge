@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -10,6 +11,8 @@ import {
 import type {
   TelegramMediaFullscreenLease
 } from "../auth/telegram.js";
+import { ChatAvatar } from "./ChatAvatar.js";
+import { useOpeningUnread } from "./useOpeningUnread.js";
 import { Composer } from "./Composer.js";
 import { ContactProfile } from "./ContactProfile.js";
 import { conversationRows } from "./day-dividers.js";
@@ -25,6 +28,7 @@ import { MessageBubble } from "./MessageBubble.js";
 import { VerifiedBadge } from "./VerifiedBadge.js";
 import type {
   AttachmentSendState,
+  LoadOlder,
   MessengerChat,
   MessengerForwardedSource,
   MessengerMessage,
@@ -38,6 +42,7 @@ type ConversationProps = Readonly<{
   wide: boolean;
   nativeBack?: boolean;
   active?: boolean;
+  open?: boolean;
   readOnOpen?: boolean;
   onViewed?(chatId: string, message: Pick<MessengerMessage, "id" | "sentAt">): Promise<void>;
   onOpenChats(): void;
@@ -55,7 +60,7 @@ type ConversationProps = Readonly<{
   onUnsubscribe?(chat: MessengerChat): void;
   onSubscribe?(chat: MessengerChat): void;
   onOpenForwardedSource?(source: MessengerForwardedSource): void;
-  onLoadOlder?(): void;
+  onLoadOlder?: LoadOlder;
   onLoadStickers?(): Promise<readonly MessengerSticker[]>;
   onSendSticker?(stickerId: string): Promise<void> | void;
 }>;
@@ -81,6 +86,7 @@ export function Conversation({
   chat,
   messages,
   active = true,
+  open = true,
   wide,
   nativeBack,
   onOpenChats,
@@ -110,6 +116,7 @@ export function Conversation({
     setSearchQuery("");
   }, []);
   const [searchQuery, setSearchQuery] = useState("");
+  useLayoutEffect(closeSearch, [chat?.id, open, closeSearch]);
   const [composerContext, setComposerContext] =
     useState<ComposerContext | null>(null);
   const [openMedia, setOpenMedia] = useState<OpenMedia | null>(null);
@@ -163,6 +170,9 @@ export function Conversation({
     [visibleMessages]
   );
 
+  const boundary = useOpeningUnread(open ? chat : undefined, messages, historyLoading, onLoadOlder);
+  const boundaryLabel = boundary?.earlier ? "Непрочитанные в загруженной истории" : "Новые сообщения";
+  const unreadRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const pinnedToBottom = useRef(true);
   const [atBottom, setAtBottom] = useState(true);
@@ -172,7 +182,7 @@ export function Conversation({
     document.addEventListener("visibilitychange", visibility);
     return () => { document.removeEventListener("visibilitychange", visibility); };
   }, []);
-  const lastChatId = useRef(chat?.id);
+  const positioned = useRef<typeof boundary>(undefined);
   const lastOldestId = useRef<string | undefined>(undefined);
   const lastScrollHeight = useRef(0);
 
@@ -182,48 +192,43 @@ export function Conversation({
       const distance = list.scrollHeight - list.scrollTop - list.clientHeight;
       pinnedToBottom.current = distance <= BOTTOM_PROXIMITY_PX;
       setAtBottom(distance <= 2);
-      if (list.scrollTop <= TOP_PROXIMITY_PX) {
-        onLoadOlder?.();
+      if (list.scrollTop <= TOP_PROXIMITY_PX && !searchOpen && (!open || positioned.current)) {
+        void onLoadOlder?.();
       }
     }
   }
 
-  // A conversation opens on its newest messages, and keeps following them
-  // while the reader stays at the bottom.
   useLayoutEffect(() => {
     const list = listRef.current;
-    if (list === null) {
+    if (!list || !boundary) {
+      positioned.current = undefined;
+      lastOldestId.current = undefined;
       return;
     }
-    const switchedChat = lastChatId.current !== chat?.id;
-    lastChatId.current = chat?.id;
-    if (switchedChat) {
-      pinnedToBottom.current = true;
-    }
     const oldestId = messages[0]?.id;
-    // A page arriving above the reader grows the list upwards. Left alone the
-    // browser keeps scrollTop and the view jumps to the top of the new page,
-    // so the same content is nudged back under the reader by the height it
-    // gained.
-    const grewAtTop = !switchedChat
-      && lastOldestId.current !== undefined
-      && oldestId !== lastOldestId.current
-      && list.scrollHeight > lastScrollHeight.current;
-    if (switchedChat || pinnedToBottom.current) {
+    if (positioned.current !== boundary) {
+      const marker = unreadRef.current;
+      list.scrollTop = marker?.offsetTop ?? list.scrollHeight;
+      const bottom = list.scrollHeight - list.scrollTop - list.clientHeight <= 2;
+      pinnedToBottom.current = bottom;
+      setAtBottom(bottom);
+      positioned.current = boundary;
+    } else if (pinnedToBottom.current) {
       list.scrollTop = list.scrollHeight;
       setAtBottom(true);
-    } else if (grewAtTop) {
+    } else if (lastOldestId.current !== undefined && oldestId !== lastOldestId.current
+      && list.scrollHeight > lastScrollHeight.current) {
       list.scrollTop += list.scrollHeight - lastScrollHeight.current;
     }
     lastOldestId.current = oldestId;
     lastScrollHeight.current = list.scrollHeight;
-  }, [chat?.id, messages, rows]);
+  }, [boundary, messages, rows]);
 
   const chatId = chat?.id;
   const latest = messages.at(-1);
   const messageId = latest?.id;
   const sentAt = latest?.sentAt;
-  const canMark = active && pageVisible && atBottom && !searchOpen && !profileOpen && !openMedia
+  const canMark = open && boundary !== undefined && active && pageVisible && atBottom && !searchOpen && !profileOpen && !openMedia
     && !historyLoading && latest?.status !== "pending" && latest?.status !== "failed"
     && (latest?.chatId === undefined || latest.chatId === chatId);
   const needsReceipt = readOnOpen || (chat?.unreadCount ?? 0) > 0;
@@ -233,7 +238,9 @@ export function Conversation({
     let timer: ReturnType<typeof setTimeout>;
     let delay = 1000;
     const sync = () => {
-      if (cancelled || document.hidden) return;
+      const list = listRef.current;
+      if (cancelled || document.hidden || !list || positioned.current !== boundary ||
+        list.scrollHeight - list.scrollTop - list.clientHeight > 2) return;
       void onViewed(chatId, { id: messageId, sentAt }).catch(() => {
         if (!cancelled) {
           timer = setTimeout(sync, delay);
@@ -243,7 +250,7 @@ export function Conversation({
     };
     sync();
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [canMark, needsReceipt, readOnOpen, chatId, messageId, sentAt, onViewed]);
+  }, [boundary, canMark, needsReceipt, readOnOpen, chatId, messageId, sentAt, onViewed]);
 
   return (
     <>
@@ -276,22 +283,7 @@ export function Conversation({
           }}
         >
           {chat !== undefined && (
-            <span className="conversation__avatar">
-              {chat.avatarUrl === undefined ? (
-                <span aria-hidden="true">{initialsFor(chat.title)}</span>
-              ) : (
-                <img src={chat.avatarUrl} alt="" />
-              )}
-              {chat.kind === "direct" && chat.presence === "online" && (
-                <span
-                  className="presence-dot"
-                  role="status"
-                  aria-label="В сети"
-                >
-                  <span className="sr-only">В сети</span>
-                </span>
-              )}
-            </span>
+            <ChatAvatar chat={chat} className="conversation__avatar" showPresence />
           )}
           <div className="conversation__identity">
             <strong>
@@ -375,79 +367,102 @@ export function Conversation({
           </div>
         ) : (
           <>
-            {rows.map((row) => row.kind === "divider" ? (
-              <div className="day-divider" key={row.key}>
-                <span>{row.label}</span>
-              </div>
-            ) : (
-              <MessageBubble
-                key={row.key}
-                message={row.message}
-                showSender={
-                  chat.kind !== "direct" &&
-                  row.message.direction === "incoming"
-                }
-                onReply={(selectedMessage) => {
-                  setComposerContext({
-                    kind: "reply",
-                    message: selectedMessage
-                  });
-                }}
-                {...(onEditMessage === undefined ? {} : {
-                  onEdit: (messageId: string) => {
-                    const selectedMessage = messages.find(
-                      (item) => item.id === messageId
-                    );
-                    if (selectedMessage !== undefined) {
+            {rows.map((row, index) => {
+              if (row.kind === "divider") return (
+                <div className="day-divider" key={row.key}>
+                  <span>{row.label}</span>
+                </div>
+              );
+              const unread = !searchOpen && row.message.id === boundary?.id;
+              const previous = rows[index - 1];
+              const grouped = !searchOpen && !unread && previous?.kind === "message"
+                && sameAuthor(previous.message, row.message, chat.kind);
+              return (
+                <Fragment key={row.key}>
+                  {unread && (
+                    <div ref={unreadRef} className="unread-divider" role="separator"
+                      aria-label={boundaryLabel}>
+                      {boundaryLabel}
+                    </div>
+                  )}
+                  <MessageBubble
+                    grouped={grouped}
+                    message={row.message}
+                    showSender={
+                      !grouped && chat.kind !== "direct" &&
+                      row.message.direction === "incoming"
+                    }
+                    onReply={(selectedMessage) => {
                       setComposerContext({
-                        kind: "edit",
+                        kind: "reply",
                         message: selectedMessage
                       });
-                    }
-                  }
-                })}
-                canDeleteForEveryone={canDeleteForEveryone}
-                {...(onDeleteMessage === undefined
-                  ? {}
-                  : { onDelete: onDeleteMessage })}
-                {...(onForwardMessage === undefined
-                  ? {}
-                  : { onForward: onForwardMessage })}
-                {...(onReactMessage === undefined
-                  ? {}
-                  : { onReact: onReactMessage })}
-                {...(onOpenComments === undefined
-                  ? {}
-                  : { onOpenComments })}
-                {...(onOpenForwardedSource === undefined
-                  ? {}
-                  : { onOpenForwardedSource })}
-                onOpenMedia={(selectedMessage, input) => {
-                  const nextIndex = mediaGallery.findIndex(
-                    (item) => item.id === selectedMessage.id
-                  );
-                  if (nextIndex >= 0) {
-                    setOpenMedia({
-                      chatId: chat.id,
-                      itemId: selectedMessage.id,
-                      telegramFullscreenLease: input.telegramFullscreenLease
-                    });
-                  } else {
-                    input.telegramFullscreenLease?.release();
-                  }
-                }}
-              />
-            ))}
+                    }}
+                    {...(onEditMessage === undefined ? {} : {
+                      onEdit: (messageId: string) => {
+                        const selectedMessage = messages.find(
+                          (item) => item.id === messageId
+                        );
+                        if (selectedMessage !== undefined) {
+                          setComposerContext({
+                            kind: "edit",
+                            message: selectedMessage
+                          });
+                        }
+                      }
+                    })}
+                    canDeleteForEveryone={canDeleteForEveryone}
+                    {...(onDeleteMessage === undefined
+                      ? {}
+                      : { onDelete: onDeleteMessage })}
+                    {...(onForwardMessage === undefined
+                      ? {}
+                      : { onForward: onForwardMessage })}
+                    {...(onReactMessage === undefined
+                      ? {}
+                      : { onReact: onReactMessage })}
+                    {...(onOpenComments === undefined
+                      ? {}
+                      : { onOpenComments })}
+                    {...(onOpenForwardedSource === undefined
+                      ? {}
+                      : { onOpenForwardedSource })}
+                    onOpenMedia={(selectedMessage, input) => {
+                      const nextIndex = mediaGallery.findIndex(
+                        (item) => item.id === selectedMessage.id
+                      );
+                      if (nextIndex >= 0) {
+                        setOpenMedia({
+                          chatId: chat.id,
+                          itemId: selectedMessage.id,
+                          telegramFullscreenLease: input.telegramFullscreenLease
+                        });
+                      } else {
+                        input.telegramFullscreenLease?.release();
+                      }
+                    }}
+                  />
+                </Fragment>
+              );
+            })}
           </>
         )}
       </div>
-      {!atBottom && !searchOpen && (
+      {open && !searchOpen && Boolean(chat?.unreadCount) && messages.length > 0 && !boundary && (
+        <span className="conversation__locating" role="status">Ищем первое непрочитанное…</span>
+      )}
+      {boundary && !atBottom && !searchOpen && (
         <button className="conversation__latest" type="button" data-no-swipe aria-label="К последним сообщениям"
           onClick={() => {
             const list = listRef.current;
             if (list) list.scrollTo({ top: list.scrollHeight,
               behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
-          }}>↓</button>
+          }}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M12 4v15m-7-7 7 7 7-7" />
+          </svg>
+        </button>
       )}
       </div>
       <Composer
@@ -659,10 +674,11 @@ function formatTime(value: Date): string {
   }).format(value);
 }
 
-function initialsFor(title: string): string {
-  return title
-    .split(/\s+/u)
-    .slice(0, 2)
-    .map((part) => part[0]?.toLocaleUpperCase("ru-RU") ?? "")
-    .join("");
+function sameAuthor(previous: MessengerMessage, next: MessengerMessage, kind: MessengerChat["kind"]): boolean {
+  if (previous.direction !== next.direction || previous.kind === "system" || next.kind === "system") return false;
+  if (next.direction === "outgoing" || kind === "direct") return true;
+  if (previous.senderId !== undefined || next.senderId !== undefined) {
+    return previous.senderId !== undefined && previous.senderId === next.senderId;
+  }
+  return previous.senderName !== undefined && previous.senderName === next.senderName;
 }

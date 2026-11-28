@@ -54,11 +54,15 @@ export function VoiceMessage({ src, durationMs }: Readonly<{
   const busy = state === "loading";
   const playing = state === "playing";
   const failed = state === "failed";
-  const action = playing ? "Приостановить" : "Прослушать";
+  const action = failed ? "Повторить загрузку голосового сообщения"
+    : busy || playing ? "Приостановить голосовое сообщение" : "Прослушать голосовое сообщение";
+  const elapsed = voiceTime(Math.min(position, duration || position));
+  const total = duration > 0 ? voiceTime(duration) : "–:––";
   return (
     <div className="voice-message" data-no-swipe>
       <audio ref={audioRef} preload="none"
         onPlaying={() => { setState("playing"); }}
+        onWaiting={(event) => { if (!event.currentTarget.paused) setState("loading"); }}
         onPause={() => { setState((value) => value === "failed" ? value : "idle"); }}
         onEnded={() => { setState("idle"); setPosition(0); }}
         onLoadedMetadata={() => { setSeekable(true); }}
@@ -71,14 +75,25 @@ export function VoiceMessage({ src, durationMs }: Readonly<{
           setSeekable(false);
           setState("failed");
         }} />
-      <button className="voice-message__play" type="button"
-        aria-label={busy ? "Приостановить голосовое сообщение" : failed
-          ? "Повторить загрузку голосового сообщения" : `${action} голосовое сообщение`} onClick={() => { void toggle(); }}>
-        <span aria-hidden="true">{failed ? "↻" : busy ? "×" : playing ? "Ⅱ" : "▶"}</span>
+      <button className="voice-message__play" type="button" data-loading={busy || undefined}
+        aria-label={action} onClick={() => { void toggle(); }}>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          {failed ? (
+            <path d="M19 10a7 7 0 1 0 0 5m0-11v6h-6" fill="none" stroke="currentColor"
+              strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          ) : playing || busy ? (
+            <path d="M6 5h4v14H6z M14 5h4v14h-4z" />
+          ) : (
+            <path d="M8 4.8a1 1 0 0 1 1.5-.86l11 7.2a1 1 0 0 1 0 1.72l-11 7.2a1 1 0 0 1-1.5-.86z" />
+          )}
+        </svg>
       </button>
       <div className="voice-message__track">
-        <span className="voice-message__label">{failed ? "Не удалось загрузить" : busy ? "Загрузка…" : "Голосовое сообщение"}</span>
+        <span className="voice-message__label" aria-live="polite">
+          {failed ? "Не удалось загрузить" : busy ? "Загрузка…" : "Голосовое сообщение"}
+        </span>
         <input type="range" aria-label="Позиция воспроизведения"
+          aria-valuetext={elapsed + " из " + total}
           min={0} max={duration || 1} step="0.1" value={Math.min(position, duration)}
           disabled={!seekable || !duration}
           onChange={(event) => {
@@ -88,8 +103,8 @@ export function VoiceMessage({ src, durationMs }: Readonly<{
               setPosition(audio.currentTime);
             }
           }} />
+        <span className="voice-message__time">{elapsed} / {total}</span>
       </div>
-      <time>{voiceTime(playing || position > 0 ? position : duration)}</time>
     </div>
   );
 }

@@ -6,6 +6,7 @@ import {
 } from "react";
 
 import type { MessageSendResult } from "../../api/client.js";
+import { ChatAvatar } from "./ChatAvatar.js";
 import type { MessengerChat } from "./types.js";
 
 type ForwardMessagePickerProps = Readonly<{
@@ -129,9 +130,7 @@ export function ForwardMessagePicker({
             const checked = selected.includes(chat.id);
             return (
               <label key={chat.id} className="forward-picker__chat">
-                <span className="forward-picker__avatar" aria-hidden="true">
-                  {initialsFor(chat.title)}
-                </span>
+                <ChatAvatar chat={chat} className="forward-picker__avatar" />
                 <span>
                   <strong>{chat.title}</strong>
                   <small>{chat.preview || chatKindLabel(chat.kind)}</small>
@@ -183,10 +182,6 @@ export function ForwardMessagePicker({
       </div>
     </div>
   );
-}
-
-function initialsFor(title: string): string {
-  return title.trim().slice(0, 2).toLocaleUpperCase("ru-RU") || "MAX";
 }
 
 function chatKindLabel(kind: MessengerChat["kind"]): string {

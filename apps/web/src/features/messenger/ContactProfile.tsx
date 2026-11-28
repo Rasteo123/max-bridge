@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 
 import { pushBackHandler } from "./back-navigation.js";
+import { ChatAvatar } from "./ChatAvatar.js";
 import type { MessengerChat } from "./types.js";
 import { VerifiedBadge } from "./VerifiedBadge.js";
 
@@ -68,13 +69,7 @@ export function ContactProfile({
         aria-modal="true"
         aria-labelledby="contact-profile-title"
       >
-        <span className="profile-card__avatar">
-          {chat.avatarUrl === undefined ? (
-            <span aria-hidden="true">{initialsFor(chat.title)}</span>
-          ) : (
-            <img src={chat.avatarUrl} alt="" />
-          )}
-        </span>
+        <ChatAvatar chat={chat} className="profile-card__avatar" />
         <h2 id="contact-profile-title">
           {chat.title}
           {chat.verified === true && <VerifiedBadge />}
@@ -137,12 +132,4 @@ export function ContactProfile({
     </div>,
     document.body
   );
-}
-
-function initialsFor(title: string): string {
-  return title
-    .split(/\s+/u)
-    .slice(0, 2)
-    .map((part) => part[0]?.toLocaleUpperCase("ru-RU") ?? "")
-    .join("");
 }

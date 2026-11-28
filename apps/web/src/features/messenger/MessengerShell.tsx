@@ -22,6 +22,7 @@ import { Conversation } from "./Conversation.js";
 import { ForwardMessagePicker } from "./ForwardMessagePicker.js";
 import type {
   AttachmentSendState,
+  LoadOlder,
   MessengerChat,
   MessengerChatAction,
   MessengerForwardedSource,
@@ -66,7 +67,7 @@ type MessengerShellProps = Readonly<{
   botMutedChatIds?: ReadonlySet<string>;
   onToggleBotNotifications?(chatId: string, muted: boolean): void;
   onChatAction?(chatId: string, action: MessengerChatAction): void;
-  onLoadOlder?(): void;
+  onLoadOlder?: LoadOlder;
   onLoadStickers?(): Promise<readonly MessengerSticker[]>;
   onSendSticker?(stickerId: string): Promise<void> | void;
   historyLoading?: boolean;
@@ -264,6 +265,7 @@ export function MessengerShell({
             wide={wide}
             readOnOpen={readOnOpen}
             nativeBack={telegram?.BackButton !== undefined}
+            open={wide || pane === "conversation"}
             active={active && (wide || pane === "conversation") && overlayDepth === 0}
             {...(onViewed === undefined ? {} : { onViewed })}
             onOpenChats={openChats}

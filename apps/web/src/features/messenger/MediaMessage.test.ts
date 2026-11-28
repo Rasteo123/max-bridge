@@ -115,7 +115,7 @@ describe("message media URLs", () => {
     const audio = document.querySelector("audio");
     if (audio === null) throw new Error("Missing audio player");
     expect(audio).not.toHaveAttribute("src");
-    expect(screen.getByText("1:35")).toBeVisible();
+    expect(screen.getByText("0:00 / 1:35")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Прослушать голосовое сообщение" }));
     await waitFor(() => { expect(play).toHaveBeenCalledOnce(); });
     expect(audio).toHaveAttribute("src", "/api/media/voice");
@@ -123,6 +123,7 @@ describe("message media URLs", () => {
     fireEvent.playing(audio);
     fireEvent.change(screen.getByRole("slider"), { target: { value: "20" } });
     expect(audio.currentTime).toBe(20);
+    expect(screen.getByText("0:20 / 1:35")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Приостановить голосовое сообщение" }));
     expect(pause).toHaveBeenCalled();
     expect(fetcher).not.toHaveBeenCalled();

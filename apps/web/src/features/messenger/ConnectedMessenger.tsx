@@ -67,8 +67,12 @@ export function ConnectedMessenger({
   const [failed, setFailed] = useState(false);
   const [readOnOpen, setReadOnOpen] = useState<string>();
   const [historyLoading, setHistoryLoading] = useState(false);
-  const loadingOlder = useRef(false);
-  const exhausted = useRef(new Set<string>());
+  const loadingOlder = useRef<{
+    generation: number;
+    oldestId: string;
+    promise: Promise<boolean>;
+  } | undefined>(undefined);
+  const exhausted = useRef(new Map<string, string>());
   const [actionError, setActionError] = useState<string>();
   const [attachmentState, setAttachmentState] =
     useState<AttachmentSendState>({ state: "idle" });
@@ -111,14 +115,19 @@ export function ConnectedMessenger({
       return;
     }
     const requestId = ++historyRequest.current;
-    const history = await client.getHistory(selectedChatId);
-    const messages = toMessengerMessages(history.messages);
-    historyCache.current.set(selectedChatId, messages);
-    if (
-      requestId === historyRequest.current &&
-      store.getSnapshot().selectedChatId === selectedChatId
-    ) {
-      store.replaceCurrentMessages(messages);
+    try {
+      const history = await client.getHistory(selectedChatId);
+      if (requestId !== historyRequest.current || store.getSnapshot().selectedChatId !== selectedChatId) return;
+      const messages = toMessengerMessages(history.messages);
+      historyCache.current.set(selectedChatId, messages);
+      // Only the latest page was refreshed. Keep older pages the reader is using.
+      const start = Math.min(...messages.map((entry) => Date.parse(entry.sentAt)));
+      const older = messages.length ? store.getSnapshot().messages.filter(
+        (entry) => Date.parse(entry.sentAt) < start
+      ) : [];
+      store.replaceCurrentMessages([...older, ...messages]);
+    } finally {
+      if (requestId === historyRequest.current) setHistoryLoading(false);
     }
   }, [client, store]);
   useLiveEvents({
@@ -217,7 +226,7 @@ export function ConnectedMessenger({
     if (cached !== undefined) {
       store.mergeHistory(cached);
     }
-    setHistoryLoading(cached === undefined);
+    setHistoryLoading(true);
     try {
       const history = await client.getHistory(chatId);
       const messages = toMessengerMessages(history.messages);
@@ -555,31 +564,31 @@ export function ConnectedMessenger({
    * message any further back — which covers both reaching the start of the
    * conversation and filling the store's bounded window.
    */
-  async function loadOlder(chatId: string): Promise<void> {
-    if (loadingOlder.current || exhausted.current.has(chatId)) {
-      return;
+  const loadOlder = useCallback((): Promise<boolean> => {
+    const { selectedChatId: chatId, messages } = store.getSnapshot();
+    const oldest = messages[0];
+    const generation = historyRequest.current;
+    if (!chatId || !oldest || exhausted.current.get(chatId) === oldest.id) {
+      return Promise.resolve(false);
     }
-    const oldest = store.getSnapshot().messages[0];
-    if (oldest === undefined) {
-      return;
+    if (loadingOlder.current?.generation === generation && loadingOlder.current.oldestId === oldest.id) {
+      return loadingOlder.current.promise;
     }
-    loadingOlder.current = true;
-    try {
-      const history = await client.getHistory(chatId, oldest.sentAt);
+    const promise = client.getHistory(chatId, oldest.sentAt).then((history) => {
+      if (historyRequest.current !== generation || store.getSnapshot().selectedChatId !== chatId) {
+        return false;
+      }
       const older = toMessengerMessages(history.messages);
-      if (store.getSnapshot().selectedChatId !== chatId) {
-        return;
-      }
-      store.mergeHistory(older);
-      if (store.getSnapshot().messages[0]?.id === oldest.id) {
-        exhausted.current.add(chatId);
-      }
-    } catch {
-      // A failed page must not wedge the chat; the next scroll may retry.
-    } finally {
-      loadingOlder.current = false;
-    }
-  }
+      if (older.length) store.mergeHistory(older);
+      const moved = store.getSnapshot().messages[0]?.id !== oldest.id;
+      if (!moved) exhausted.current.set(chatId, oldest.id);
+      return moved;
+    }).catch(() => false).finally(() => {
+      if (loadingOlder.current?.promise === promise) loadingOlder.current = undefined;
+    });
+    loadingOlder.current = { generation, oldestId: oldest.id, promise };
+    return promise;
+  }, [client, store]);
 
   async function refreshHistory(chatId: string, replace = false) {
     const history = await client.getHistory(chatId);
@@ -666,12 +675,7 @@ export function ConnectedMessenger({
         onViewed={markViewed}
         readOnOpen={readOnOpen !== undefined && readOnOpen === snapshot.selectedChatId}
         historyLoading={historyLoading}
-        onLoadOlder={() => {
-          const chatId = snapshot.selectedChatId;
-          if (chatId !== undefined) {
-            void loadOlder(chatId);
-          }
-        }}
+        onLoadOlder={loadOlder}
         onSelectChat={(chatId) => {
           void selectChat(chatId);
         }}

@@ -573,6 +573,7 @@ export class MaxWebPageSession {
                     )
                   },
               readMarks,
+              lastReadAt: strictEpochInteger(participants?.[viewerId], 1, 4_102_444_800_000),
               ...(recipientId === undefined ? {} : { recipientId }),
               lastMessageTime: temporal(
                 last?.["time"]

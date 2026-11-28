@@ -12,6 +12,7 @@ export type MessengerChat = Readonly<{
   timestamp: string;
   formattedTime?: string;
   unreadCount: number;
+  lastReadAt?: number;
   muted: boolean;
   pinned?: boolean;
   kind: "direct" | "group" | "channel";
@@ -69,6 +70,8 @@ export type MessengerTextLink = Readonly<{
   length: number;
   url: string;
 }>;
+
+export type LoadOlder = (() => Promise<boolean>) | (() => void);
 
 export type MessengerPane = "list" | "conversation";
 export type MessengerTheme = "system" | "light" | "dark";
