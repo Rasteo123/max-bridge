@@ -5,6 +5,7 @@ import type { MaxWireClient } from "./max-wire-client.js";
 
 const VIDEO_OPCODE = 83;
 const FILE_OPCODE = 88;
+const AUDIO_PLAY_OPCODE = 301;
 const MAX_MEDIA_BYTES = 100 * 1024 * 1024;
 const RESOLVE_TIMEOUT_MS = 10_000;
 const DOWNLOAD_TIMEOUT_MS = 60_000;
@@ -55,11 +56,15 @@ export class MaxMediaResolver {
   }>) {}
 
   async resolve(descriptor: RuntimeMediaDescriptor): Promise<ResolvedMedia> {
-    const url = await this.resolveUrl(descriptor);
-    const response = await this.options.request.get(url, {
-      timeout: DOWNLOAD_TIMEOUT_MS,
-      maxRedirects: 3
-    });
+    const directVoice = descriptor.kind === "voice"
+      ? allowedMediaUrl(descriptor.sourceUrl) ?? allowedMediaUrl(descriptor.baseUrl)
+      : undefined;
+    const options = { timeout: DOWNLOAD_TIMEOUT_MS, maxRedirects: 3 };
+    let response = await this.options.request.get(directVoice ?? await this.resolveUrl(descriptor), options);
+    if (directVoice && !response.ok() && (descriptor.audioId || descriptor.token || descriptor.remoteId)) {
+      // A signed URL can expire while the message remains on screen.
+      response = await this.options.request.get(await this.resolveUrl(descriptor), options);
+    }
     if (!response.ok()) {
       throw new MaxMediaError("rejected");
     }
@@ -67,11 +72,13 @@ export class MaxMediaResolver {
     if (body.byteLength > MAX_MEDIA_BYTES) {
       throw new MaxMediaError("too_large");
     }
+    const servedMime = responseMimeType(response.headers()["content-type"]);
+    const mimeType = descriptor.kind === "voice" && servedMime === "application/octet-stream"
+      ? descriptor.mimeType ?? servedMime
+      : servedMime ?? descriptor.mimeType ?? "application/octet-stream";
     return {
       body,
-      mimeType: responseMimeType(response.headers()["content-type"])
-        ?? descriptor.mimeType
-        ?? "application/octet-stream",
+      mimeType,
       fileName: descriptor.fileName ?? "media"
     };
   }
@@ -88,6 +95,19 @@ export class MaxMediaResolver {
     }
     if (descriptor.kind === "video") {
       return this.resolveVideoUrl(descriptor);
+    }
+    if (descriptor.kind === "voice" && (descriptor.audioId !== undefined || descriptor.token !== undefined)) {
+      const payload = asRecord(await this.options.wire.request(AUDIO_PLAY_OPCODE, {
+        chatId: numeric(descriptor.chatId),
+        messageId: numeric(descriptor.messageId),
+        ...(descriptor.audioId === undefined ? {} : { audioId: numeric(descriptor.audioId) }),
+        ...(descriptor.token === undefined ? {} : { token: requireText(descriptor.token) })
+      }, RESOLVE_TIMEOUT_MS));
+      for (const key of ["url", "audioUrl", "OGG", "MP3"]) {
+        const url = allowedMediaUrl(payload[key]);
+        if (url !== undefined) return url;
+      }
+      throw new MaxMediaError("unresolvable");
     }
     if (descriptor.kind === "file" || descriptor.kind === "voice") {
       return this.resolveFileUrl(descriptor);

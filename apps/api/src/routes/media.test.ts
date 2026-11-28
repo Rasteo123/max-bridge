@@ -16,7 +16,7 @@ beforeEach(async () => {
     open: vi.fn((userLookup, handle) =>
       Promise.resolve(userLookup === "user-a" && handle === "owned-handle"
         ? {
-            stream: Readable.from([Buffer.from("safe-media")]),
+            openStream: () => Readable.from([Buffer.from("safe-media")]),
             mimeType: "image/png",
             fileName: "picture.png",
             size: 10,
@@ -58,6 +58,23 @@ describe("media route", () => {
       headers: { "x-test-user": "user-b" }
     });
     expect(other.statusCode).toBe(404);
+  });
+
+  it("serves only the requested audio bytes for native playback and seeking", async () => {
+    const bytes = Buffer.from("voice clip");
+    vi.spyOn(gateway, "open").mockResolvedValue({
+      openStream: (range) => Readable.from([range ? bytes.subarray(range.start, range.end + 1) : bytes]),
+      mimeType: "audio/mp4", fileName: "voice.m4a", size: bytes.length, expiresAt: Date.now() + 60000
+    });
+    for (const [range, expected] of [["bytes=0-1", "vo"], ["bytes=6-", "clip"], ["bytes=-4", "clip"]] as const) {
+      const response = await app.inject({ url: "/api/media/voice", headers: { "x-test-user": "user-a", range } });
+      expect(response.statusCode).toBe(206);
+      expect(response.headers["accept-ranges"]).toBe("bytes");
+      expect(response.body).toBe(expected);
+    }
+    const invalid = await app.inject({ url: "/api/media/voice", headers: { "x-test-user": "user-a", range: "bytes=99-" } });
+    expect(invalid.statusCode).toBe(416);
+    expect(invalid.headers["content-range"]).toBe("bytes */10");
   });
 
   it("requires an authenticated owner and rejects unsafe handles", async () => {

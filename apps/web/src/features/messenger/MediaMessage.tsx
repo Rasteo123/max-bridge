@@ -1,5 +1,7 @@
 import {
+  type CSSProperties,
   useEffect,
+  useRef,
   useState
 } from "react";
 
@@ -7,6 +9,7 @@ import {
   requestTelegramMediaFullscreen,
   type TelegramMediaFullscreenLease
 } from "../auth/telegram.js";
+import { VoiceMessage } from "./VoiceMessage.js";
 import type { MessengerMedia } from "./types.js";
 
 export type MediaOpenInput = Readonly<{
@@ -27,21 +30,42 @@ export function MediaMessage({
   media,
   onOpen
 }: MediaMessageProps) {
+  if (kind === "file") return <FileMessage media={media} />;
+  if (kind === "voice") {
+    return <VoiceMessage key={media.handle} src={mediaPath(media.handle)} durationMs={media.durationMs ?? 0} />;
+  }
+  return <VisualMedia key={`${kind}:${media.handle}:${media.sourceUrl ?? ""}`} kind={kind} media={media} onOpen={onOpen} />;
+}
+
+function VisualMedia({ kind, media, onOpen }: Readonly<{
+  kind: "image" | "video";
+  media: MessengerMedia;
+  onOpen: MediaMessageProps["onOpen"];
+}>) {
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const frame = useRef<HTMLDivElement>(null);
+  const [nearViewport, setNearViewport] = useState(typeof IntersectionObserver === "undefined");
 
   useEffect(() => {
-    // A file is offered for download rather than shown, so its bytes are only
-    // fetched when the viewer asks for them — a chat full of documents must
-    // not pull every one of them into memory on open.
-    if (kind === "file") {
-      return;
-    }
+    if (nearViewport || !frame.current) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setNearViewport(true);
+    }, { root: frame.current.closest(".conversation__messages"), rootMargin: "400px 0px" });
+    observer.observe(frame.current);
+    return () => { observer.disconnect(); };
+  }, [nearViewport]);
+
+  useEffect(() => {
+    if (!nearViewport) return;
     const controller = new AbortController();
     let active = true;
     let createdUrl: string | null = null;
     setObjectUrl(null);
     setFailed(false);
+    setReady(false);
     const directUrl = safeMaxMediaUrl(media.sourceUrl);
     if (directUrl !== null) {
       setFailed(false);
@@ -74,84 +98,43 @@ export function MediaMessage({
         URL.revokeObjectURL(createdUrl);
       }
     };
-  }, [kind, media.handle, media.mimeType, media.size, media.sourceUrl]);
+  }, [media.handle, media.mimeType, media.size, media.sourceUrl, attempt, nearViewport]);
 
-  if (kind === "file") {
-    return <FileMessage media={media} />;
-  }
-
-  if (failed) {
-    return <span className="media-unavailable">Медиа недоступно</span>;
-  }
-  if (objectUrl === null) {
-    return <span className="media-loading" aria-busy="true">Загрузка…</span>;
-  }
-  switch (kind) {
-    case "image": {
-      const image = (
-        <img className="message-media" src={objectUrl} alt="Изображение" />
-      );
-      return onOpen === undefined ? image : (
-        <button
-          className="message-media-button"
-          type="button"
-          data-no-swipe
-          aria-label="Открыть изображение"
-          onClick={() => {
-            const telegramFullscreenLease =
-              requestTelegramMediaFullscreen();
-            onOpen({
-              kind,
-              url: objectUrl,
-              alt: "Изображение",
-              telegramFullscreenLease
-            });
-          }}
-        >
-          {image}
+  const ratio = media.width && media.width > 0 && media.height && media.height > 0
+    ? media.width / media.height
+    : kind === "video" ? 16 / 9 : 4 / 3;
+  // Very tall or wide attachments are letterboxed in the preview. The
+  // full-screen viewer always has the original proportions.
+  const frameStyle = { "--media-ratio": Math.max(0.4, Math.min(3, ratio)) } as CSSProperties;
+  const label = kind === "image" ? "Изображение" : "Видео";
+  const preview = objectUrl === null ? null : kind === "image" ? (
+    <img className="message-media" src={objectUrl} alt={label}
+      onLoad={() => { setReady(true); }} onError={() => { setFailed(true); }} />
+  ) : (
+    <video className="message-media" src={objectUrl} playsInline preload="metadata"
+      controls={onOpen === undefined} muted={onOpen !== undefined}
+      onLoadedMetadata={() => { setReady(true); }} onError={() => { setFailed(true); }} />
+  );
+  return (
+    <div ref={frame} className="media-frame" style={frameStyle} data-ready={ready && !failed}
+      aria-busy={!ready && !failed}>
+      {failed ? (
+        <button type="button" className="media-retry" data-no-swipe
+          onClick={() => { setAttempt((previous) => previous + 1); }}>
+          <span>Медиа недоступно</span><strong>Повторить</strong>
         </button>
-      );
-    }
-    case "video":
-      return onOpen === undefined ? (
-        <video className="message-media" src={objectUrl} controls playsInline>
-          Видео недоступно
-        </video>
-      ) : (
-        <button
-          className="message-media-button message-media-button--video"
-          type="button"
-          data-no-swipe
-          aria-label="Открыть видео"
-          onClick={() => {
-            const telegramFullscreenLease =
-              requestTelegramMediaFullscreen();
-            onOpen({
-              kind,
-              url: objectUrl,
-              alt: "Видео",
-              telegramFullscreenLease
-            });
-          }}
-        >
-          <video
-            className="message-media"
-            src={objectUrl}
-            muted
-            playsInline
-            preload="metadata"
-            tabIndex={-1}
-          >
-            Видео недоступно
-          </video>
-          <span className="message-media-button__play" aria-hidden="true">
-            ▶
-          </span>
+      ) : onOpen === undefined || objectUrl === null ? preview : (
+        <button className="message-media-button" type="button" data-no-swipe
+          aria-label={kind === "image" ? "Открыть изображение" : "Открыть видео"}
+          onClick={() => { onOpen({ kind, url: objectUrl, alt: label,
+            telegramFullscreenLease: requestTelegramMediaFullscreen() }); }}>
+          {preview}
+          {kind === "video" && <span className="message-media-button__play" aria-hidden="true">▶</span>}
         </button>
-      );
-    case "voice":
-      return <audio className="message-audio" src={objectUrl} controls />;
-  }
+      )}
+      {!ready && !failed && <span className="media-frame__placeholder" aria-hidden="true" />}
+    </div>
+  );
 }
 
 /**

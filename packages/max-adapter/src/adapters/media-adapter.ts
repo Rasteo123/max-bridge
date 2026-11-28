@@ -22,6 +22,7 @@ export type RuntimeMediaDescriptor = Readonly<{
   baseUrl?: string;
   token?: string;
   remoteId?: string;
+  audioId?: string;
   previewData?: Uint8Array;
   // MAX hands out no download link in the message itself: a video needs
   // opcode 83 and a file opcode 88, both keyed by the owning message.
@@ -83,13 +84,13 @@ export class RuntimeMediaAdapter {
           ) as string
         })
     });
-    const sourceUrl = publicMediaUrl(
+    const sourceUrl = kind === "voice" ? undefined : publicMediaUrl(
       descriptor.sourceUrl ?? descriptor.baseUrl
     );
 
     const width = readWireNumber(attachment, "width");
     const height = readWireNumber(attachment, "height");
-    const durationMs = readDurationMs(attachment);
+    const durationMs = readDurationMs(attachment, kind);
     const fileName = sanitizeFileName(
       readWireString(attachment, "name", "fileName", "filename")
     );
@@ -104,10 +105,10 @@ export class RuntimeMediaAdapter {
       ...(sourceUrl === undefined ? {} : { sourceUrl }),
       ...(fileName === undefined ? {} : { fileName }),
       ...(durationMs === undefined ? {} : { durationMs }),
-      ...(width === undefined ? {} : {
+      ...(width === undefined || width <= 0 ? {} : {
         width: boundedInteger(width, 1, 65_535, 1)
       }),
-      ...(height === undefined ? {} : {
+      ...(height === undefined || height <= 0 ? {} : {
         height: boundedInteger(height, 1, 65_535, 1)
       })
     };
@@ -199,7 +200,7 @@ function buildDescriptor(
 ): RuntimeMediaDescriptor {
   const previewData = readPreviewData(attachment["previewData"]);
   const sourceUrl = safeRuntimeUrl(
-    readWireString(attachment, "url", "downloadUrl")
+    readWireString(attachment, "url", "downloadUrl", "audioUrl")
   );
   const baseUrl = safeRuntimeUrl(
     readWireString(attachment, "baseUrl", "baseRawUrl")
@@ -210,6 +211,7 @@ function buildDescriptor(
     "videoToken",
     "token"
   );
+  const audioId = readOpaqueId(attachment, "audioId");
   const remoteId = readOpaqueId(
     attachment,
     "photoId",
@@ -222,6 +224,7 @@ function buildDescriptor(
     ...(baseUrl === undefined ? {} : { baseUrl }),
     ...(token === undefined ? {} : { token }),
     ...(remoteId === undefined ? {} : { remoteId }),
+    ...(audioId === undefined ? {} : { audioId }),
     ...(previewData === undefined ? {} : { previewData })
   };
 }
@@ -267,15 +270,15 @@ function readPreviewData(value: unknown): Uint8Array | undefined {
   return undefined;
 }
 
-function readDurationMs(record: WireRecord): number | undefined {
+function readDurationMs(record: WireRecord, kind: MediaMessageKind): number | undefined {
   const direct = readWireNumber(record, "durationMs");
   if (direct !== undefined) {
     return boundedInteger(direct, 0, 86_400_000);
   }
-  const seconds = readWireNumber(record, "duration");
-  return seconds === undefined
+  const duration = readWireNumber(record, "duration");
+  return duration === undefined
     ? undefined
-    : boundedInteger(seconds * 1_000, 0, 86_400_000);
+    : boundedInteger(kind === "voice" ? duration : duration * 1_000, 0, 86_400_000);
 }
 
 function mediaMimeType(

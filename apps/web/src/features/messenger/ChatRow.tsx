@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { ChatAvatar } from "./ChatAvatar.js";
 import { DeliveryIndicator } from "./DeliveryIndicator.js";
 import { VerifiedBadge } from "./VerifiedBadge.js";
 import {
@@ -37,7 +38,6 @@ export function ChatRow({
     onOpen: setMenuPoint
   });
   const time = chat.formattedTime ?? formatChatTime(chat.timestamp);
-  const initials = initialsFor(chat.title);
   const actions: readonly ContextMenuAction[] = onChatAction === undefined
     ? []
     : [
@@ -105,6 +105,7 @@ export function ChatRow({
     <>
       <button
         className="chat-row"
+        data-unread={chat.unreadCount > 0 || undefined}
         type="button"
         aria-current={selected ? "true" : undefined}
         {...press}
@@ -112,22 +113,7 @@ export function ChatRow({
           onSelect(chat.id);
         }}
       >
-        <span className="chat-row__avatar">
-          {chat.avatarUrl === undefined ? (
-            <span aria-hidden="true">{initials}</span>
-          ) : (
-            <img src={chat.avatarUrl} alt="" />
-          )}
-          {chat.kind === "direct" && chat.presence === "online" && (
-            <span
-              className="presence-dot"
-              role="status"
-              aria-label="В сети"
-            >
-              <span className="sr-only">В сети</span>
-            </span>
-          )}
-        </span>
+        <ChatAvatar chat={chat} className="chat-row__avatar" showPresence />
         <span className="chat-row__content">
           <span className="chat-row__name">
             {chat.title}
@@ -174,14 +160,6 @@ export function ChatRow({
       )}
     </>
   );
-}
-
-function initialsFor(title: string): string {
-  return title
-    .split(/\s+/u)
-    .slice(0, 2)
-    .map((part) => part[0]?.toLocaleUpperCase("ru-RU") ?? "")
-    .join("");
 }
 
 function formatChatTime(timestamp: string): string {

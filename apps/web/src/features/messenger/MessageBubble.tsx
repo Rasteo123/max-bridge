@@ -25,6 +25,7 @@ import { useSwipeToReply } from "./useSwipeToReply.js";
 type MessageBubbleProps = Readonly<{
   message: MessengerMessage;
   showSender?: boolean;
+  grouped?: boolean;
   onReply?(message: MessengerMessage): void;
   onEdit?(messageId: string, text: string): void;
   onDelete?(messageId: string, forEveryone: boolean): void;
@@ -40,6 +41,7 @@ type MessageBubbleProps = Readonly<{
 export function MessageBubble({
   message,
   showSender = false,
+  grouped = false,
   onReply,
   onEdit,
   onDelete,
@@ -145,6 +147,7 @@ export function MessageBubble({
       <article
         className={`message message--${message.direction}`}
         data-message-id={message.id}
+        data-grouped={grouped || undefined}
         tabIndex={-1}
         data-reply-dragging={replySwipe.dragging ? "true" : "false"}
         data-reply-armed={replySwipe.armed ? "true" : "false"}

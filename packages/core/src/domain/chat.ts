@@ -55,6 +55,7 @@ export const ChatSummarySchema = Type.Object({
   preview: Type.String({ maxLength: 2048 }),
   timestamp: Type.String(isoTimestampOptions),
   unreadCount: Type.Integer({ minimum: 0, maximum: 9999 }),
+  lastReadAt: Type.Optional(Type.Integer({ minimum: 1, maximum: 4_102_444_800_000 })),
   muted: Type.Boolean(),
   pinned: Type.Optional(Type.Boolean()),
   avatarHandle: Type.Optional(Type.String(opaqueIdOptions)),

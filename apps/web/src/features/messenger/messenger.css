@@ -79,6 +79,25 @@
   border-bottom: 1px solid var(--border);
 }
 
+.chat-list__header .icon-button,
+.conversation__header .icon-button {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text);
+  font-size: 1.2rem;
+}
+
+.chat-list__header .icon-button:active,
+.conversation__header .icon-button:active {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+
 .chat-list__header h1 {
   margin: 0;
   font-size: 1.35rem;
@@ -551,13 +570,13 @@
   width: 52px;
   height: 52px;
   border-radius: 50%;
-  background: linear-gradient(145deg, #a4d8ff, #7269ef);
   color: #ffffff;
   font-weight: 800;
   place-items: center;
 }
 
-.chat-row__avatar img {
+.chat-row__avatar img,
+.forward-picker__avatar img {
   width: 100%;
   height: 100%;
   border-radius: inherit;
@@ -593,7 +612,16 @@
 }
 
 .chat-row__name {
-  font-weight: 760;
+  font-weight: 500;
+}
+
+.chat-row[data-unread] .chat-row__name {
+  font-weight: 700;
+}
+
+.chat-row[data-unread] .chat-row__preview {
+  color: var(--text);
+  font-weight: 600;
 }
 
 .verified-badge {
@@ -651,8 +679,8 @@
   height: 22px;
   padding: 0 6px;
   border-radius: 999px;
-  background: var(--accent);
-  color: var(--accent-text);
+  background: var(--unread-bg);
+  color: var(--unread-ink);
   font-size: 0.72rem;
   font-weight: 750;
   place-items: center;
@@ -672,8 +700,6 @@
 }
 
 .conversation__header {
-  /* The left column used to reserve room for a back button the Mini App does
-     not draw — Telegram supplies its own — which left the name adrift. */
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   background: color-mix(in srgb, var(--surface) 94%, transparent);
@@ -695,7 +721,6 @@
   height: 42px;
   flex: 0 0 42px;
   border-radius: 50%;
-  background: linear-gradient(145deg, #a4d8ff, #7269ef);
   color: #ffffff;
   font-size: 0.82rem;
   font-weight: 800;
@@ -739,18 +764,83 @@
   justify-self: end;
 }
 
+.conversation__header:has(.conversation__back) {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 4px;
+}
+
+.conversation__header:has(.conversation__back) .conversation__contact { grid-column: 2; }
+.conversation__header:has(.conversation__back) .conversation__actions { grid-column: 3; }
+
+.conversation__history { position: relative; display: grid; min-height: 0; }
+.conversation__latest {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  right: 16px;
+  bottom: 12px;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 12%);
+  color: var(--accent);
+  font-size: 1.35rem;
+  cursor: pointer;
+}
+
 .conversation__messages {
   position: relative;
   display: flex;
   min-width: 0;
   min-height: 0;
   flex-direction: column;
-  gap: 8px;
+  overflow-anchor: none;
   padding: 18px clamp(12px, 4vw, 42px);
   /* The reply arrow sits outside its bubble, so the column would otherwise
      gain a strip of horizontal scroll and the whole chat could be nudged. */
   overflow: hidden auto;
   overscroll-behavior: contain;
+}
+
+.conversation__messages > * + * {
+  margin-block-start: 12px;
+}
+
+.conversation__messages > .message[data-grouped] {
+  margin-block-start: 4px;
+}
+
+.unread-divider {
+  display: flex;
+  min-height: 28px;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.unread-divider::before,
+.unread-divider::after {
+  height: 1px;
+  flex: 1;
+  background: color-mix(in srgb, var(--accent) 40%, transparent);
+  content: "";
+}
+
+.conversation__locating {
+  position: absolute;
+  top: 8px;
+  justify-self: center;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.8rem;
+  pointer-events: none;
 }
 
 .message-file {
@@ -899,7 +989,6 @@
   transform: translate3d(var(--reply-drag), 0, 0);
   transition: transform 160ms ease-out;
   border-radius: 16px;
-  box-shadow: 0 2px 8px rgb(25 35 65 / 6%);
   -webkit-touch-callout: none;
   user-select: none;
 }
@@ -1058,33 +1147,66 @@
   color: var(--accent);
 }
 
-.message-media {
-  display: block;
-  max-width: min(58vw, 420px);
-  max-height: 50vh;
+.media-frame {
+  position: relative;
+  width: min(58vw, 420px, calc(50vh * var(--media-ratio)));
+  max-width: 100%;
+  aspect-ratio: var(--media-ratio);
+  overflow: hidden;
+  isolation: isolate;
   border-radius: 11px;
+  background: color-mix(in srgb, var(--muted) 14%, var(--surface));
 }
 
-.message-media-button {
-  position: relative;
-  display: block;
-  max-width: 100%;
+.media-frame__placeholder {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(120deg, transparent 20%, color-mix(in srgb, var(--surface) 55%, transparent), transparent 80%);
+}
+
+.media-frame .message-media,
+.message-media-button,
+.media-retry {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.message-media {
+  object-fit: contain;
+  opacity: 0;
+}
+
+.media-frame[data-ready="true"] .message-media { opacity: 1; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .message-media { transition: opacity 160ms ease-out; }
+}
+
+.message-media-button,
+.media-retry {
   padding: 0;
-  overflow: hidden;
   border: 0;
-  border-radius: 11px;
   background: transparent;
   color: inherit;
-  cursor: zoom-in;
-}
-
-.message-media-button:focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--accent) 72%, transparent);
-  outline-offset: 2px;
-}
-
-.message-media-button--video {
   cursor: pointer;
+}
+
+.media-retry {
+  display: grid;
+  align-content: center;
+  gap: 4px;
+  font: inherit;
+  font-size: 0.85rem;
+}
+
+.media-retry strong { color: var(--accent); }
+
+.media-frame button:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
 }
 
 .message-media-button__play {
@@ -1103,12 +1225,57 @@
   pointer-events: none;
 }
 
-.message-audio {
-  display: block;
+.voice-message {
+  display: flex;
+  width: min(58vw, 280px);
   max-width: 100%;
+  align-items: center;
+  gap: 8px;
 }
 
-.media-loading,
+.voice-message__play {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 1.05rem;
+  cursor: pointer;
+}
+
+.voice-message__play[data-loading]::after {
+  position: absolute;
+  inset: 2px;
+  border: 2px solid color-mix(in srgb, currentColor 35%, transparent);
+  border-top-color: currentColor;
+  border-radius: inherit;
+  content: "";
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .voice-message__play[data-loading]::after {
+    animation: history-spin 0.9s linear infinite;
+  }
+}
+
+.voice-message__track { flex: 1; min-width: 0; }
+.voice-message__label { display: block; font-size: 0.78rem; line-height: 1.2; }
+.voice-message input { display: block; width: 100%; height: 24px; margin: 0; accent-color: var(--accent); }
+.voice-message__time {
+  display: block;
+  color: var(--text);
+  font-size: 0.75rem;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .media-unavailable {
   display: block;
   min-width: 120px;
@@ -1319,6 +1486,14 @@
   align-self: flex-start;
   border-bottom-left-radius: 5px;
   background: var(--surface);
+}
+
+.message--incoming[data-grouped] {
+  border-top-left-radius: 5px;
+}
+
+.message--outgoing[data-grouped] {
+  border-top-right-radius: 5px;
 }
 
 .message--outgoing {
@@ -1974,7 +2149,6 @@
   width: 92px;
   height: 92px;
   border-radius: 50%;
-  background: linear-gradient(145deg, #a4d8ff, #7269ef);
   color: #ffffff;
   font-size: 1.6rem;
   font-weight: 800;

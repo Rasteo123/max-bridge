@@ -15,6 +15,18 @@ function context(readMarks?: readonly number[]) {
 }
 
 describe("adaptWireHistory", () => {
+  it("preserves a voice playback reference and its millisecond duration", () => {
+    const options = context();
+    const [message] = adaptWireHistory({ messages: [{
+      id: 123, sender: 901, time: 1767225780000, attaches: [{
+        _type: "AUDIO", audioId: 456, token: "clip", duration: 94760
+      }]
+    }] }, options);
+    expect(message).toMatchObject({ kind: "voice", media: { durationMs: 94760 } });
+    if (message?.kind !== "voice") throw new Error("missing voice");
+    expect(options.media.resolve(message.media.handle)).toMatchObject({ audioId: "456", token: "clip" });
+  });
+
   it("keeps the text of a plain message", () => {
     const [message] = adaptWireHistory({
       messages: [{

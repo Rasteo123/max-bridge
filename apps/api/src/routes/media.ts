@@ -9,7 +9,7 @@ import type {
 import type { SessionPrincipal } from "../auth/session-store.js";
 
 export type MediaDownload = Readonly<{
-  stream: Readable;
+  openStream(range?: Readonly<{ start: number; end: number }>): Readable;
   mimeType: string;
   fileName: string;
   size: number;
@@ -68,11 +68,10 @@ export const registerMediaRoutes: FastifyPluginCallback<
     );
     const now = options.now?.() ?? Date.now();
     if (media === null || media.expiresAt <= now) {
-      media?.stream.destroy();
       await reply.code(404).send({ code: "media_not_found" });
       return;
     }
-    await sendMedia(reply, media, request.query.download === "1");
+    await sendMedia(reply, media, request.query.download === "1", request.headers.range);
   });
   done();
 };
@@ -80,26 +79,52 @@ export const registerMediaRoutes: FastifyPluginCallback<
 async function sendMedia(
   reply: FastifyReply,
   media: MediaDownload,
-  forceDownload = false
+  forceDownload: boolean,
+  rangeHeader?: string
 ): Promise<void> {
   // A photo is shown in place, but the viewer can still ask to keep it, and
   // then the browser needs to be told to save rather than render.
   const disposition = !forceDownload && isInlineMime(media.mimeType)
     ? "inline"
     : "attachment";
-  await reply
+  reply
     .header("cache-control", "private, no-store, max-age=0")
     .header("content-security-policy", "sandbox")
     .header("x-content-type-options", "nosniff")
-    .header("content-length", String(media.size))
     .header(
       "content-disposition",
       `${disposition}; filename*=UTF-8''${encodeURIComponent(
         normalizedFileName(media.fileName)
       )}`
     )
-    .type(media.mimeType)
-    .send(media.stream);
+    .type(media.mimeType);
+  if (!forceDownload && media.mimeType.startsWith("audio/")) {
+    reply.header("accept-ranges", "bytes");
+    if (rangeHeader?.startsWith("bytes=")) {
+      const range = audioRange(rangeHeader, media.size);
+      if (range === null) {
+        await reply.code(416).header("content-range", `bytes */${String(media.size)}`).send();
+        return;
+      }
+      await reply.code(206)
+        .header("content-range", `bytes ${String(range.start)}-${String(range.end)}/${String(media.size)}`)
+        .header("content-length", String(range.end - range.start + 1))
+        .send(media.openStream(range));
+      return;
+    }
+  }
+  await reply.header("content-length", String(media.size)).send(media.openStream());
+}
+
+function audioRange(header: string, size: number): { start: number; end: number } | null {
+  const match = /^bytes=(\d*)-(\d*)$/u.exec(header);
+  if (!match || (!match[1] && !match[2]) || size === 0) return null;
+  const first = match[1] ? Number(match[1]) : undefined;
+  const last = match[2] ? Number(match[2]) : undefined;
+  const start = first ?? Math.max(0, size - (last ?? 0));
+  const end = first !== undefined && last !== undefined ? Math.min(last, size - 1) : size - 1;
+  return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start <= end
+    ? { start, end } : null;
 }
 
 function isInlineMime(mimeType: string): boolean {

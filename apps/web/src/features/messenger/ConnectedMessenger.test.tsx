@@ -125,6 +125,42 @@ describe("ConnectedMessenger startup", () => {
     });
   });
 
+  it("opens at the viewer's first unread across older pages and keeps the divider until leaving", async () => {
+    vi.stubGlobal("matchMedia", matchMediaStub);
+    const sentAt = (index: number) => new Date(Date.UTC(2026, 6, 27, 9, index)).toISOString();
+    const entries = Array.from({ length: 9 }, (_, index) => ({
+      id: String(index), chatId: "original", direction: index === 5 ? "outgoing" : "incoming",
+      sentAt: sentAt(index), text: String(index)
+    }));
+    const chat = { ...originalChats().chats[0], unreadCount: 6, lastReadAt: Date.parse(sentAt(1)),
+      timestamp: sentAt(8) };
+    const cursors: string[] = [];
+    const fetcher: typeof fetch = (input) => {
+      const url = new URL(requestPath(input), "https://example.test");
+      if (url.pathname === "/api/chats") return Promise.resolve(jsonResponse({ chats: [chat] }));
+      if (url.pathname.endsWith("/read")) return Promise.resolve(jsonResponse({ read: true }));
+      const cursor = url.searchParams.get("cursor");
+      if (cursor) cursors.push(cursor);
+      const end = cursor ? entries.findIndex((message) => message.sentAt === cursor) : entries.length;
+      return Promise.resolve(jsonResponse({ messages: entries.slice(Math.max(0, end - 3), end) }));
+    };
+    render(<ConnectedMessenger client={new ApiClient(withNotifications(fetcher))}
+      theme="dark" onThemeChange={vi.fn()} onLoggedOut={vi.fn()} />);
+    const title = await screen.findByText("Исходный чат", { selector: ".chat-row__name" });
+    const row = title.closest("button");
+    if (!row) throw new Error("Missing chat row");
+    expect(cursors).toEqual([]);
+    fireEvent.click(row);
+    const divider = await screen.findByRole("separator", { name: "Новые сообщения" });
+    expect(divider.nextElementSibling).toHaveAttribute("data-message-id", "2");
+    expect(cursors).toEqual([sentAt(6), sentAt(3)]);
+    await waitFor(() => { expect(row).not.toHaveAttribute("data-unread"); });
+    expect(divider).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "К списку чатов" }));
+    fireEvent.click(row);
+    expect(screen.queryByRole("separator")).toBeNull();
+  });
+
   it("wires activation to one current chat and selected-history refresh", async () => {
     vi.stubGlobal("matchMedia", matchMediaStub);
     const chats = {

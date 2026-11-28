@@ -75,6 +75,9 @@ describe("MaxWebPageSession chat snapshots", () => {
     ], singletonViewerIdentity(123n));
     const internals = session as unknown as SessionInternals;
 
+    await expect(session.listChats()).resolves.toEqual([
+      expect.objectContaining({ lastReadAt: 999 })
+    ]);
     await expect(internals.readChatWireContext("chat-1")).resolves.toEqual({
       readMarks: [100]
     });

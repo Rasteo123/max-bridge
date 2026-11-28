@@ -184,13 +184,14 @@ export class ApiClient {
     chatId: string,
     messageId: string
   ): Promise<void> {
-    await this.request(
+    const result = await this.requestJson<{ read?: unknown }>(
       `/api/chats/${encodeURIComponent(chatId)}/read`,
       {
         method: "POST",
         body: JSON.stringify({ messageId })
       }
     );
+    if (result.read !== true) throw new Error("read_not_confirmed");
   }
 
   async resolveChat(

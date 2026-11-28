@@ -120,12 +120,15 @@ function adaptChatSummary(
   const avatarUrl = safeAvatarUrl(
     readWireString(chat, "avatarUrl", "avatarURL", "baseRawIconUrl")
   );
+  const lastReadAt = readWireNumber(chat, "lastReadAt");
   const summary = {
     id,
     kind,
     title,
     preview: messagePreview(lastMessage),
     timestamp,
+    ...(lastReadAt !== undefined && Number.isSafeInteger(lastReadAt) &&
+      lastReadAt > 0 && lastReadAt <= 4_102_444_800_000 ? { lastReadAt } : {}),
     unreadCount: boundedInteger(
       readWireNumber(chat, "unread", "unreadCount"),
       0,

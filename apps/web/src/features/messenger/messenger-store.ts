@@ -17,10 +17,13 @@ const MAX_CHATS = 250;
 // The window a conversation keeps in memory. Merging keeps the newest, so
 // this is also how far back paging can reach before older pages would be
 // dropped as fast as they arrive; the caller stops asking at that point.
-const MAX_CURRENT_MESSAGES = 1_000;
+export const MAX_CURRENT_MESSAGES = 1_000;
 
 export class MessengerStore {
   private listeners = new Set<() => void>();
+  private readThrough = new Map<string, Pick<MessengerMessage, "id" | "sentAt">>();
+  private manuallyUnread = new Map<string, string>();
+  private readRequests = new Map<string, Promise<void>>();
   private presenceInvalidated = false;
   private transientChats = new Map<string, MessengerChat>();
   private snapshot: MessengerSnapshot = {
@@ -47,11 +50,23 @@ export class MessengerStore {
         (chat) => !chatIds.has(chat.id)
       )
     ]).slice(0, MAX_CHATS);
+    const previous = new Map(this.snapshot.chats.map((chat) => [chat.id, chat]));
+    const reconciled = normalized.map((summary) => {
+      const newer = previous.get(summary.id);
+      const chat = newer && timestamp(newer.timestamp) > timestamp(summary.timestamp)
+        ? { ...summary, timestamp: newer.timestamp, preview: newer.preview, unreadCount: newer.unreadCount }
+        : summary;
+      const mark = this.readThrough.get(chat.id);
+      if (mark && timestamp(chat.timestamp) <= timestamp(mark.sentAt)) {
+        return chat.unreadCount ? { ...chat, unreadCount: 0 } : chat;
+      }
+      return chat;
+    });
     this.update({
       ...this.snapshot,
       chats: this.presenceInvalidated
-        ? invalidatePresence(normalized)
-        : normalized
+        ? invalidatePresence(reconciled)
+        : reconciled
     });
   }
 
@@ -113,17 +128,49 @@ export class MessengerStore {
   }
 
   selectChat(chatId: string): void {
+    this.manuallyUnread.delete(chatId);
     const dropped = this.forgetUnvisitedTransients(chatId);
     this.update({
       ...this.snapshot,
       selectedChatId: chatId,
       messages: [],
-      chats: this.snapshot.chats
-        .filter((chat) => !dropped.has(chat.id))
-        .map((chat) =>
-          chat.id === chatId ? { ...chat, unreadCount: 0 } : chat
-        )
+      chats: this.snapshot.chats.filter((chat) => !dropped.has(chat.id))
     });
+  }
+
+  async markViewed(
+    chatId: string,
+    message: Pick<MessengerMessage, "id" | "sentAt">,
+    send: (chatId: string, messageId: string) => Promise<void>
+  ): Promise<void> {
+    // Serialize markers per chat. A slow response for an older message must
+    // never overtake a newer one, including when the reader switches panes.
+    if (this.manuallyUnread.get(chatId) === message.id) return;
+    const previous = this.readRequests.get(chatId);
+    if (previous) {
+      await previous.catch(() => {});
+      return this.markViewed(chatId, message, send);
+    }
+    const mark = this.readThrough.get(chatId);
+    if (mark && compareMessages(mark, message) >= 0) return;
+    const request = send(chatId, message.id).then(() => {
+      this.readThrough.set(chatId, message);
+      this.replaceChats(this.snapshot.chats);
+    });
+    this.readRequests.set(chatId, request);
+    try {
+      await request;
+    } finally {
+      this.readRequests.delete(chatId);
+    }
+  }
+
+  async markUnread(chatId: string, send: () => Promise<unknown>): Promise<void> {
+    await this.readRequests.get(chatId)?.catch(() => {});
+    await send();
+    this.readThrough.delete(chatId);
+    const latest = this.snapshot.messages.at(-1);
+    if (this.snapshot.selectedChatId === chatId && latest) this.manuallyUnread.set(chatId, latest.id);
   }
 
   /**
@@ -182,7 +229,7 @@ export class MessengerStore {
         this.upsertChat(event.chat);
         return;
       case "message.upsert":
-        this.upsertMessage(event.message);
+        this.upsertMessage({ ...event.message, text: event.message.text ?? "" });
         return;
       case "message.deleted":
         if (event.chatId === this.snapshot.selectedChatId) {
@@ -219,26 +266,26 @@ export class MessengerStore {
 
   private upsertMessage(message: MessengerMessage): void {
     const chatId = message.chatId;
-    if (chatId !== undefined && chatId === this.snapshot.selectedChatId) {
-      this.mergeHistory([message]);
-      this.update({
-        ...this.snapshot,
-        chats: this.snapshot.chats.map((chat) =>
-          chat.id === chatId ? { ...chat, unreadCount: 0 } : chat
-        )
-      });
-      return;
-    }
-    if (chatId !== undefined && message.direction === "incoming") {
-      this.update({
-        ...this.snapshot,
-        chats: this.snapshot.chats.map((chat) =>
-          chat.id === chatId
-            ? { ...chat, unreadCount: Math.min(9_999, chat.unreadCount + 1) }
-            : chat
-        )
-      });
-    }
+    if (chatId === undefined) return;
+    const selected = chatId === this.snapshot.selectedChatId;
+    const existing = selected && this.snapshot.messages.some((item) => item.id === message.id);
+    if (selected) this.mergeHistory([message]);
+
+    const mark = this.readThrough.get(chatId);
+    if (existing || message.direction !== "incoming" || (mark && compareMessages(message, mark) <= 0)) return;
+    this.update({
+      ...this.snapshot,
+      chats: this.snapshot.chats.map((chat) => {
+        if (chat.id !== chatId || timestamp(message.sentAt) < timestamp(chat.timestamp)) return chat;
+        if (message.sentAt === chat.timestamp && chat.unreadCount > 0) return chat;
+        return {
+          ...chat,
+          timestamp: message.sentAt,
+          preview: message.text || chat.preview,
+          unreadCount: Math.min(9_999, chat.unreadCount + 1)
+        };
+      })
+    });
   }
 
   private update(snapshot: MessengerSnapshot): void {
@@ -292,8 +339,8 @@ function deduplicateMessages(
 }
 
 function compareMessages(
-  left: MessengerMessage,
-  right: MessengerMessage
+  left: Pick<MessengerMessage, "id" | "sentAt">,
+  right: Pick<MessengerMessage, "id" | "sentAt">
 ): number {
   return timestamp(left.sentAt) - timestamp(right.sentAt) ||
     left.id.localeCompare(right.id);

@@ -38,7 +38,7 @@ describe("MessengerStore", () => {
       .toEqual(["m1", "m2", "m3"]);
   });
 
-  it("updates unread counts but clears the currently open chat", () => {
+  it("updates unread counts until the visible message is acknowledged", async () => {
     const store = new MessengerStore();
     store.replaceChats([
       chat(),
@@ -55,10 +55,48 @@ describe("MessengerStore", () => {
       chatId: "chat-2"
     }));
 
+    expect(store.getSnapshot().chats[0]?.unreadCount).toBe(3);
+    await store.markViewed("chat-1", message("m4", "В открытом чате"), vi.fn().mockResolvedValue(undefined));
     expect(store.getSnapshot().chats.find((item) => item.id === "chat-1")
       ?.unreadCount).toBe(0);
     expect(store.getSnapshot().chats.find((item) => item.id === "chat-2")
       ?.unreadCount).toBe(2);
+  });
+
+  it("ignores stale unread snapshots and upserts without swallowing later messages", async () => {
+    const store = new MessengerStore();
+    const summary = chat();
+    store.replaceChats([summary]);
+    store.selectChat(summary.id);
+    const send = vi.fn().mockResolvedValue(undefined);
+    await store.markViewed(summary.id, message("m4", "Прочитано"), send);
+    store.clearSelection();
+    store.replaceChats([summary]);
+    store.applyEvent({ type: "chat.upsert", sequence: 6, occurredAt: summary.timestamp, chat: summary });
+    expect(store.getSnapshot().chats[0]?.unreadCount).toBe(0);
+    store.applyEvent(messageEvent(message("m5", "Новое")));
+    store.replaceChats([summary]);
+    expect(store.getSnapshot().chats[0]?.unreadCount).toBe(1);
+  });
+
+  it("keeps manual unread until reopened and retries a failed marker", async () => {
+    const store = new MessengerStore();
+    const summary = chat();
+    const last = message("m4", "Сообщение");
+    store.replaceChats([summary]);
+    store.selectChat(summary.id);
+    store.mergeHistory([last]);
+    const send = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+    await expect(store.markViewed(summary.id, last, send)).rejects.toThrow("offline");
+    expect(store.getSnapshot().chats[0]?.unreadCount).toBe(2);
+    await store.markViewed(summary.id, last, send);
+    await store.markUnread(summary.id, vi.fn().mockResolvedValue(undefined));
+    store.replaceChats([summary]);
+    await store.markViewed(summary.id, last, send);
+    expect(store.getSnapshot().chats[0]?.unreadCount).toBe(2);
+    store.selectChat(summary.id);
+    await store.markViewed(summary.id, last, send);
+    expect(store.getSnapshot().chats[0]?.unreadCount).toBe(0);
   });
 
   it.each(["reconnecting", "disconnected"] as const)(
