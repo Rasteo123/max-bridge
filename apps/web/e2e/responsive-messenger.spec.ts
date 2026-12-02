@@ -31,6 +31,11 @@ for (const viewport of viewports) {
       await expectBothPanesInsideShell(page);
     } else {
       await expectFullWidthConversation(page);
+      const field = page.getByRole("textbox", { name: "Сообщение", exact: true });
+      const fontSize = await field.evaluate((element) =>
+        parseFloat(getComputedStyle(element).fontSize)
+      );
+      expect(fontSize).toBeGreaterThanOrEqual(16);
       await drag(page, 8, 300, 180);
       await expectFullWidthList(page);
     }
