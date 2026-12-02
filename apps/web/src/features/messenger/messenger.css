@@ -1842,6 +1842,8 @@
   min-width: 0;
   max-height: 120px;
   resize: none;
+  /* iOS zooms the chat when a smaller text field receives focus. */
+  font-size: max(16px, 1rem);
   padding: 10px 8px;
   border: 0;
   outline: 0;
